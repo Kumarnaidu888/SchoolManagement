@@ -1,113 +1,125 @@
 # School Application (School Assessment API)
 
-ASP.NET Core **Web API** for managing school structure (classes, sections, students), **JWT authentication**, **teacher section assignments**, **marks** (queued asynchronous processing), and **exam rankings**. Data is stored in **SQL Server** via **Entity Framework Core**.
+School Application is an ASP.NET Core Web API for school assessment workflows. It manages academic structure, authentication, teacher-to-section authorization, mark submission, and ranking generation. Data access uses Entity Framework Core with SQL Server.
 
-## Documentation (design & assignment)
+## Project scope
 
-All design and interview-style documentation is under **[`docs/`](./docs/README.md)**:
+The API is built around three business areas:
 
-- [Design & architecture](./docs/DESIGN.md)
-- [Data model](./docs/DATA-MODEL.md)
-- [API reference](./docs/API-REFERENCE.md)
-- [Assumptions & limitations](./docs/ASSUMPTIONS-AND-LIMITATIONS.md)
-- [Testing & quality](./docs/TESTING-AND-QUALITY.md)
-- [Submission checklist](./docs/SUBMISSION-CHECKLIST.md)
+- Academic setup: classes, sections, students, exams, and subjects.
+- Access control: login, refresh tokens, and role-based authorization.
+- Assessment flow: marks entry, asynchronous mark processing, and ranking snapshots.
 
-## Requirements
+## Documentation set
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (the project targets `net8.0`; `RollForward` may allow a newer host runtime—see `SchoolApplication.csproj` comments.)
-- **SQL Server** or **LocalDB** (default connection string uses `(localdb)\mssqllocaldb`).
-- A database that matches the EF model (`SchoolAssessment` by default in `appsettings.json`). This repository does not ship EF migrations; align your database with `SchoolAssessmentContext` / your environment’s schema.
+The project keeps only the following documents:
+
+- `README.md` (this file)
+- `docs/ARCHITECTURE.md`
+- `docs/DESIGN.md`
+
+## Technology stack
+
+- .NET 8 (`net8.0`)
+- ASP.NET Core Web API
+- Entity Framework Core
+- SQL Server / LocalDB
+- Serilog for structured logging
+- FluentValidation for request validation
+- JWT bearer authentication
+
+## Prerequisites
+
+- .NET 8 SDK installed
+- SQL Server instance available (LocalDB works for local development)
+- Database schema matching the EF model in `SchoolAssessmentContext` (migrations are not included in this repository)
 
 ## Configuration
 
-Edit `SchoolApplication/appsettings.json` (or use environment variables / user secrets for secrets):
+Configure values in `SchoolApplication/appsettings.json` or environment variables.
 
-| Setting | Purpose |
-|--------|---------|
-| `ConnectionStrings:SchoolAssessment` | SQL Server connection string |
-| `Jwt:SigningKey` | Symmetric key for access tokens (**minimum 32 characters**; required at startup) |
-| `Jwt:Issuer` / `Jwt:Audience` | JWT validation claims |
-| `Jwt:AccessTokenMinutes` / `Jwt:RefreshTokenDays` | Token lifetimes |
+| Key | Required | Description |
+| --- | --- | --- |
+| `ConnectionStrings:SchoolAssessment` | Yes | SQL Server connection string |
+| `Jwt:SigningKey` | Yes | Symmetric signing key; minimum 32 characters |
+| `Jwt:Issuer` | Yes | JWT issuer validation value |
+| `Jwt:Audience` | Yes | JWT audience validation value |
+| `Jwt:AccessTokenMinutes` | Yes | Access token lifetime |
+| `Jwt:RefreshTokenDays` | Yes | Refresh token lifetime |
 
-**Serilog** is configured from the same file; logs go to the console.
+## Run locally
 
-## Run the API
-
-From the repository root:
+From repository root:
 
 ```bash
 cd SchoolApplication
 dotnet run
 ```
 
-- **Development**: Swagger UI is available (typically `http://localhost:<port>/swagger`).
-- **Health check** (no auth): `GET /api/health`
+Useful checks after startup:
 
-HTTPS redirection is **disabled in Development** so Swagger over HTTP works without a trusted dev certificate.
+- Health endpoint: `GET /api/health`
+- OpenAPI endpoint in Development: `/swagger`
 
-## Authentication
+## Security and roles
 
-- `POST /api/auth/login` — returns access + refresh tokens.
-- `POST /api/auth/refresh` — rotate refresh token.
-- `POST /api/auth/logout` — revoke refresh token.
+Protected endpoints require `Authorization: Bearer <access_token>`.
 
-Most endpoints require `Authorization: Bearer <access_token>`.
+Supported role names:
 
-### Roles
+- `Admin`: full management access
+- `Teacher`: assigned-section operations, including marks workflow
+- `Student`: self-service endpoints when linked to a student record
 
-Role names must match the database (`AppRoles`):
+Important data model distinction:
 
-- **Admin** — full user/student/section management.
-- **Teacher** — assigned sections only (marks submission and section marks read where enforced in services).
-- **Student** — profile/marks/rankings when the student record is linked to the login (see below).
+- `AppUsers` represents login identities.
+- `Students` represents enrollment records.
+- `Students.UserId` is optional and links a student to a login account for self-service access.
 
-User provisioning is done through **`/api/users`** (Admin), including `POST /api/users/teachers` and teacher section assignment via **`PUT /api/teachers/{teacherUserId}/sections`**.
+## Primary API areas
 
-## Identity vs enrollment
+| Area | Route prefix | Purpose |
+| --- | --- | --- |
+| Health | `/api/health` | Liveness check |
+| Auth | `/api/auth` | Login, refresh, logout |
+| Me | `/api/me` | Current user profile and student self-service |
+| Classes and sections | `/api/classes`, `/api/sections` | Academic structure |
+| Students | `/api/students` | Enrollment CRUD and user linking |
+| Users and teachers | `/api/users`, `/api/teachers` | Identity and section assignment |
+| Exams and subjects | `/api/exams`, `/api/subjects` | Reference data |
+| Marks | `/api/marks` | Submit marks and read section marks |
+| Jobs | `/api/jobs/{jobId}` | Async mark job status |
+| Rankings | `/api/rankings` | Section/class ranking reads |
 
-- **`AppUsers`** — login accounts (username, password hash, roles).
-- **`Students`** — enrollment records (section, name, admission number, marks). Optional **`Students.UserId`** links a student row to an **`AppUsers`** account so **`GET /api/me/marks`** and rankings work for that login. Admins link accounts with **`PUT /api/students/{id}/linked-user`** (or full student update with `userId`).
+## Marks submission model
 
-## Main API areas
+Marks use asynchronous processing by design:
 
-| Area | Base route | Notes |
-|------|------------|--------|
-| Auth | `/api/auth` | Anonymous |
-| Health | `/api/health` | Anonymous |
-| Current user | `/api/me` | Profile (`/profile`); students: `/marks`, `/rankings` |
-| Classes | `/api/classes` | Admin + Teacher: list/get; **Admin only**: create/update/delete |
-| Sections | `/api/...` | Nested under classes in `SectionsController` |
-| Students | `/api/students` | **Admin** for CRUD and by-section listing |
-| Users | `/api/users` | Admin user management |
-| Teachers | `/api/teachers` | Admin: section assignments |
-| Exams / Subjects | `/api/exams`, `/api/subjects` | Reference data |
-| Marks | `/api/marks` | Submit marks; read section marks |
-| Jobs | `/api/jobs/{jobId}` | Marks processing job status (Admin/Teacher) |
-| Rankings | `/api/rankings` | Section/class rankings |
+1. Client calls `POST /api/marks/submissions` with `Idempotency-Key`.
+2. API validates and creates a `MarkProcessingJob` in `Pending` state.
+3. API responds `202 Accepted` with a job identifier.
+4. Background worker (`MarkProcessingWorker`) claims pending jobs and applies marks.
+5. Worker recomputes affected ranking snapshots in the same processing flow.
+6. Client polls `GET /api/jobs/{jobId}` to observe status (`Pending`, `Processing`, `Completed`, or `DeadLetter`).
 
-Exact authorization per action is defined on each controller; use Swagger or the source for details.
+This model keeps request latency stable, supports safe retries, and provides operational auditability through attempt logs.
 
-## Marks workflow
+## Project structure
 
-1. **Submit** — `POST /api/marks/submissions` (Admin/Teacher). Body: `examId` + list of `{ studentId, subjectId, score? }`.  
-   - Header **`Idempotency-Key`** is **required** (unique per submission intent).  
-   - Returns **202 Accepted** with a **job id** (async processing).
-2. **Status** — `GET /api/jobs/{jobId}` until completed or failed.
-3. **Read** — `GET /api/marks/sections/{sectionId}?examId=` for a section grid (Admin/Teacher with access).
+- `SchoolApplication/Controllers`: API endpoints and authorization attributes
+- `SchoolApplication/Services`: application logic and orchestration
+- `SchoolApplication/Services/Processing`: mark job processing logic
+- `SchoolApplication/Workers`: hosted background workers
+- `SchoolApplication/Models`: EF entities and DbContext
+- `SchoolApplication/Middleware`: cross-cutting request pipeline components
 
-A **hosted background service** (`MarkProcessingWorker`) processes pending mark jobs.
+## Operational behavior
 
-## Project layout
+- Global exception handling returns problem details responses.
+- Correlation IDs are attached for request tracing.
+- Serilog captures structured request and application logs.
 
-- `SchoolApplication/` — web host, controllers, services, validators, middleware.
-- `SchoolApplication/Models/` — EF entities and `SchoolAssessmentContext`.
+## Notes
 
-## Logging and diagnostics
-
-- Request logging and **correlation IDs** are enabled (`CorrelationIdMiddleware`).
-- Global exception handling returns problem details for API errors.
-
-## License
-
-Specify your organization’s license here if applicable.
+This repository intentionally focuses on backend API behavior and persistent domain workflow. Frontend/UI assets are outside its scope.
